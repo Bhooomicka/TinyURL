@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Your Shortened URL</title>
+    <style>
+        body { font-family: sans-serif; text-align: center; margin-top: 5em; }
+        a { color: #0066cc; }
+    </style>
+</head>
+<body>
+    <h1>Success!</h1>
+    <p>Your shortened URL is:</p>
+    <h2><a href="{{ short_url }}" target="_blank">{{ short_url }}</a></h2>
+    
+    <h3>Scan QR Code</h3>
+    <img src="data:image/png;base64,{{ qr_code }}" alt="QR Code">
+    <br><br>
+    <a href="{{ url_for('index') }}">Shorten another URL</a>
+</body>
+</html>
