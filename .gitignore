@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.env
+venv/
+env/
+ENV/
+*.sqlite3
+*.db
+
+# VS Code
+.vscode/
+
+# macOS
+.DS_Store
+
+# Flask
+instance/
+*.log
+
+# Environment variables
+.env

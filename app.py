@@ -1,3 +1,5 @@
+import os
+import hmac
 import string
 import random
 import validators
@@ -5,16 +7,24 @@ import qrcode
 import io
 import base64
 import logging
-import socket
 from flask import Flask, render_template, request, redirect, url_for, flash, jsonify
 from flask_sqlalchemy import SQLAlchemy
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
 from datetime import datetime, timedelta
 
+# --- Secrets (read from environment variables, never hardcoded) ---
+SECRET_KEY = os.environ.get('SECRET_KEY')
+API_KEY = os.environ.get('API_KEY')
+if not SECRET_KEY or not API_KEY:
+    raise RuntimeError(
+        "Set the SECRET_KEY and API_KEY environment variables before starting the app "
+        "(see README)."
+    )
+
 # --- App and Database Configuration ---
 app = Flask(__name__)
-app.config['SECRET_KEY'] = 'your_secret_key_here' # For flashing messages
+app.config['SECRET_KEY'] = SECRET_KEY  # For flashing messages
 app.config['SQLALCHEMY_DATABASE_URI'] = 'sqlite:///urls.db'
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
 db = SQLAlchemy(app)
@@ -30,11 +40,10 @@ limiter = Limiter(
 )
 
 # --- Simple API Key Authentication ---
-API_KEY = "your_api_key_here"
-
 def require_api_key():
-    key = request.headers.get("x-api-key")
-    if key != API_KEY:
+    key = request.headers.get("x-api-key", "")
+    # Constant-time comparison, so response timing doesn't leak how much of the key matched
+    if not hmac.compare_digest(key.encode(), API_KEY.encode()):
         return jsonify({"error": "Unauthorized"}), 401
 
 # --- Database Model ---
@@ -53,6 +62,11 @@ def generate_short_url():
         # Check if the generated URL already exists in the database
         if not Url.query.filter_by(short_url=short_url).first():
             return short_url
+
+def full_short_link(short_url):
+    """Builds the full link from the address the client used to reach the app
+    (works locally, on your network and behind Docker's port mapping)."""
+    return f"{request.host_url}{short_url}"
 
 # --- Routes ---
 @app.route('/', methods=['GET', 'POST'])
@@ -93,10 +107,8 @@ def show_result(short_url):
     if url_entry.expires_at and url_entry.expires_at < datetime.utcnow():
         return "This short URL has expired.", 410
 
-    hostname = socket.gethostname()
-    local_ip = socket.gethostbyname(hostname)
-    full_short_url = f"http://{local_ip}:{request.host.split(':')[-1]}/{url_entry.short_url}"
-    
+    full_short_url = full_short_link(url_entry.short_url)
+
     img = qrcode.make(full_short_url)
     buf = io.BytesIO()
     img.save(buf, format="PNG")
@@ -115,7 +127,9 @@ def api_shorten():
 
     logging.info(f"Shorten request from {request.remote_addr}")
 
-    data = request.get_json()
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
     long_url = data.get('long_url')
     expiry_minutes = data.get('expiry_minutes')
 
@@ -139,12 +153,8 @@ def api_shorten():
         db.session.add(new_url)
         db.session.commit()
 
-    hostname = socket.gethostname()
-    local_ip = socket.gethostbyname(hostname)
-    full_short_url = f"http://{local_ip}:{request.host.split(':')[-1]}/{short_url}"
-
     return jsonify({
-        'short_url': full_short_url,
+        'short_url': full_short_link(short_url),
         'expires_at': expires_at.isoformat() if expires_at else None
     })
 
@@ -171,4 +181,10 @@ def api_expand(short_url):
 if __name__ == '__main__':
     with app.app_context():
         db.create_all()
-    app.run(host='0.0.0.0', debug=True, port=5001)
+    # Safe defaults: debug off, only reachable from this machine.
+    # Docker sets HOST=0.0.0.0 so the container port can be published.
+    app.run(
+        host=os.environ.get('HOST', '127.0.0.1'),
+        port=int(os.environ.get('PORT', 5001)),
+        debug=os.environ.get('FLASK_DEBUG') == '1',
+    )
